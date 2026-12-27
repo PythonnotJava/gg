@@ -1,0 +1,69 @@
+{
+  "name": "GG Agent",
+  "id": "com.ggagent.desktop",
+  "version": "1.0.0",
+  "build": 6,
+  "android": { "usesCleartextTraffic": true },
+  "nsh": ">=0.5",
+  "icon": "assets/icon.png",
+  "window": {
+    "title": "GG Agent",
+    "defaultSize": {
+      "width": 1180,
+      "height": 780
+    },
+    "minSize": {
+      "width": 780,
+      "height": 560
+    }
+  },
+  "application": {
+    "quitMode": "platform"
+  },
+  "dependencies": {
+    "live2d-server": {
+      "path": "ext/live2d-server"
+    },
+    "gg-native": {
+      "path": "ext/gg-native"
+    }
+  },
+  "capabilities": {
+    "application": true,
+    "picker": true,
+    "openUrl": { "schemes": ["https", "http"] },
+    "windows": {
+      "max": 4
+    },
+    "webview": {
+      "hosts": [
+        "127.0.0.1"
+      ]
+    },
+    "network": {
+      "hosts": [
+        "127.0.0.1",
+        "openspeech.bytedance.com",
+        "api.deepseek.com",
+        "*.deepseek.com"
+      ]
+    }
+  },
+  "tailwind": {
+    "colors": {
+      "gg-bg": "#12121a",
+      "gg-panel": "#1b1b25",
+      "gg-panel2": "#242432",
+      "gg-border": "#2e2e3d",
+      "gg-text": "#e8e8f2",
+      "gg-dim": "#9d9db4",
+      "gg-faint": "#6c6c84",
+      "gg-accent": "#e86aa6",
+      "gg-accent-dim": "#c9518a",
+      "gg-auto": "#6fd3e3",
+      "gg-ok": "#3fb950",
+      "gg-warn": "#d29922",
+      "gg-err": "#f85149"
+    }
+  }
+}

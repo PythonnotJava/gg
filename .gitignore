@@ -1,0 +1,39 @@
+# Local tools and generated output
+/.tools/
+dist/
+.nsh/
+target/
+node_modules/
+*.apk
+*.aab
+*.exe
+*.zip
+
+# Local conversations, preferences and credentials
+.agent/
+workspaces.json
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+*.key
+
+# Test fixtures and reports
+tests/
+*.test.*
+*_tests.rs
+/app/ext/gg-native/examples/live_probe.rs
+coverage/
+test-results/
+*.log
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.bak
+*.tmp

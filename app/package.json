@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build:windows": "nsh package --target windows -o ../dist/1.0.0",
+    "build:android": "nsh package --target android --abi arm64-v8a --id com.ggagent.mobile -o ../dist/1.0.0"
+  }
+}

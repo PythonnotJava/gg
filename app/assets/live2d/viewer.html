@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>GG Agent · Live2D 岛屿</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<script src="vendor/live2dcubismcore.min.js"></script>
+<script src="vendor/pixi.min.js"></script>
+<script src="vendor/cubism4.min.js"></script>
+</head>
+<body>
+<script>
+/* Live2D 岛屿。
+ *
+ * 页面负责三件事，都只通过 window.nsh.postMessage 与应用通信：
+ *   1. 按 ?m= 加载 Cubism 模型，透明背景铺满所在的 WebView；
+ *   2. 角色位移在**页面内部**做（PIXI 容器移动），WebView 本身不动 ——
+ *      这是拖动不再有残影/掉帧的关键；
+ *   3. 播语音（火山合成回来的 WAV），播放期间推口型。
+ *
+ * 指令：{cmd:"emotion"|"motion"|"move"|"play"|"speak"}；
+ * 回报：{state:"ready"|"error"|"tap"|"drag"|"dragend"|"speakend"}。
+ */
+(function () {
+  "use strict";
+
+  var send = function (obj) {
+    try { if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify(obj)); }
+    catch (e) { /* 宿主还没挂 bridge */ }
+  };
+
+  /* 与 src/pet.ts 完全一致的表情预设（归一化 0~1） */
+  var EMOTIONS = {
+    neutral: { ParamEyeLSmile: .5, ParamEyeRSmile: .5, ParamBrowLForm: .5, ParamBrowRForm: .5, ParamMouthForm: .5, ParamCheek: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1 },
+    happy: { ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamBrowLForm: .75, ParamBrowRForm: .75, ParamMouthForm: .85, ParamCheek: .35, ParamMouthOpenY: .25 },
+    curious: { ParamEyeLSmile: .65, ParamEyeRSmile: .65, ParamBrowLForm: .85, ParamBrowRForm: .8, ParamMouthForm: .6, ParamEyeBallX: .35, ParamAngleZ: .65, ParamCheek: .15 },
+    confused: { ParamEyeLSmile: .3, ParamEyeRSmile: .3, ParamBrowLForm: .2, ParamBrowRForm: .75, ParamMouthForm: .25, ParamAngleZ: .4, ParamEyeBallX: .5, ParamCheek: 0 },
+    shy: { ParamEyeLSmile: .7, ParamEyeRSmile: .7, ParamBrowLForm: .3, ParamBrowRForm: .3, ParamMouthForm: .55, ParamCheek: 1, ParamEyeBallY: .3, ParamAngleZ: .45 },
+    sleepy: { ParamEyeLOpen: .15, ParamEyeROpen: .15, ParamEyeLSmile: .4, ParamEyeRSmile: .4, ParamMouthForm: .4, ParamBrowLForm: .35, ParamBrowRForm: .35, ParamCheek: .1 }
+  };
+
+  var app, model, emotions = null, speaking = false, mouthPhase = 0;
+  /* 拖动由应用侧手势层负责（它把偏移用 move 指令发进来），页面不再自己抓指针 */
+  var EXTERNAL_DRAG = true;
+  var offset = { x: 0, y: 0 };
+  var padRight = 0; /* 右侧被明细面板占掉多少：画布变窄时角色保持原来的绝对位置 */
+  var PARAMS = new URLSearchParams(location.search);
+  var MODEL_URL = PARAMS.get("m") || "hiyori_free/hiyori_free_t08.model3.json";
+  var PREVIEW = PARAMS.get("preview") === "1";
+  var audio = null;
+
+  function fit() {
+    if (!model || !app) return;
+    var W = app.renderer.width / app.renderer.resolution;
+    var H = app.renderer.height / app.renderer.resolution;
+    var baseW = model.internalModel.originalWidth || 1;
+    var baseH = model.internalModel.originalHeight || 1;
+    /* 先按高度装，宽度装不下再按宽度缩：两头都满足，模型才不会被推出画布 */
+    var targetH = PREVIEW ? 168 : Math.min(H * 0.98, 560);
+    var s = targetH / baseH;
+    if (baseW * s > W * 0.95) s = (W * 0.95) / baseW;
+    model.scale.set(s);
+    place(W, H);
+  }
+
+  function place(W, H) {
+    if (!model || !app) return;
+    var pw = W || (app.renderer.width / app.renderer.resolution);
+    var ph = H || (app.renderer.height / app.renderer.resolution);
+    /* 模型画布带透明边距：把「中心」夹在画布 8%~92% 之间，让画布可以部分出界，
+       这样可见的那个人才能真的贴到窗口左右边缘。 */
+    var cx = pw / 2 + padRight / 2 + offset.x;
+    cx = Math.max(pw * 0.02, Math.min(pw * 0.98, cx));
+    var cy = ph - model.height * 0.5 + offset.y;
+    cy = Math.max(model.height * 0.30, Math.min(ph + model.height * 0.12, cy));
+    model.x = cx - model.width / 2;
+    model.y = cy - model.height / 2;
+  }
+
+
+  function applyEmotion(name) {
+    var preset = EMOTIONS[name];
+    if (!preset || !model) return;
+    var core = model.internalModel.coreModel;
+    Object.keys(preset).forEach(function (id) {
+      var t = Math.max(0, Math.min(1, preset[id]));
+      var idx = core.getParameterIndex(id);
+      if (idx === -1) return;
+      var min = core.getParameterMinimumValue(idx);
+      var max = core.getParameterMaximumValue(idx);
+      core.setParameterValueById(id, min + (max - min) * t);
+    });
+  }
+
+  PIXI.live2d.Live2DModel.from(MODEL_URL, { autoInteract: false })
+    .then(function (m) {
+      model = m;
+      app = new PIXI.Application({
+      powerPreference: "low-power",
+        backgroundAlpha: 0,
+        antialias: true,
+        autoStart: true,
+        resizeTo: window,
+        resolution: window.devicePixelRatio || 1,
+        autoDensity: true
+      });
+      document.body.appendChild(app.view);
+  /* 30fps：立绘不需要 60，降一半 GPU 负载，减少设备掉开的概率 */
+  app.ticker.maxFPS = 30;
+      app.stage.addChild(model);
+      fit();
+      window.addEventListener("resize", fit);
+      app.renderer.on("resize", fit);
+
+      /* 口型：说话时按帧推 ParamMouthOpenY（模型自带 LipSync 指向它） */
+      app.ticker.add(function () {
+        if (!model || !speaking) return;
+        mouthPhase += 0.45;
+        var v = 0.18 + 0.34 * Math.abs(Math.sin(mouthPhase)) * (0.55 + 0.45 * Math.sin(mouthPhase * 0.33));
+        model.internalModel.coreModel.setParameterValueById("ParamMouthOpenY", v);
+      });
+
+      send({ state: "ready", model: MODEL_URL });
+    })
+    .catch(function (e) { send({ state: "error", message: String(e) }); });
+
+  /* ── 长按拖动 / 单击（RemindAI 桌宠的手势：180ms 长按起拖，单击摸一下） ── */
+  var drag = null, pressTimer = null;
+  if (!PREVIEW) {
+    document.body.style.touchAction = "none";
+    document.body.style.cursor = "grab";
+
+    document.body.addEventListener("pointerdown", function (ev) {
+    if (EXTERNAL_DRAG) return;   /* 拖动由应用侧手势层负责 */
+      drag = { ox: ev.pageX, oy: ev.pageY, active: false, moved: false };
+      document.body.style.cursor = "grabbing";
+      pressTimer = setTimeout(function () {
+        if (!drag) return;
+        drag.active = true;
+        send({ state: "dragstart" });
+      }, 180);
+    });
+
+    document.body.addEventListener("pointermove", function (ev) {
+      if (!drag) return;
+      var dx = ev.pageX - drag.ox, dy = ev.pageY - drag.oy;
+      if (!drag.active) {
+        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) { clearTimeout(pressTimer); drag = null; document.body.style.cursor = "grab"; }
+        return;
+      }
+      drag.moved = true;
+      send({ state: "drag", dx: Math.round(dx), dy: Math.round(dy) });
+    });
+
+    window.addEventListener("pointerup", function (ev) {
+      clearTimeout(pressTimer);
+      document.body.style.cursor = "grab";
+      if (!drag) return;
+      var dx = ev.pageX - drag.ox, dy = ev.pageY - drag.oy;
+      if (drag.active) send({ state: "dragend", dx: Math.round(dx), dy: Math.round(dy) });
+      else if (!drag.moved) send({ state: "tap" });
+      drag = null;
+    });
+
+    window.addEventListener("pointercancel", function () { clearTimeout(pressTimer); drag = null; });
+  }
+
+  /* ── 来自应用的指令 ── */
+  window.addEventListener("message", function (ev) {
+    var data = ev.data;
+    try { data = typeof data === "string" ? JSON.parse(data) : data; } catch (e) { return; }
+    if (!data || !data.cmd || !model) return;
+
+    switch (data.cmd) {
+      case "emotion":
+        applyEmotion(data.name);
+        break;
+      case "motion":
+        if (data.group && model.motion(data.group) === false) model.motion("Idle");
+        break;
+      case "pad":
+        padRight = data.right || 0;
+        place(app.renderer.width / app.renderer.resolution, app.renderer.height / app.renderer.resolution);
+        break;
+      case "move":
+        offset = { x: data.dx || 0, y: data.dy || 0 };
+        place(app.renderer.width / app.renderer.resolution, app.renderer.height / app.renderer.resolution);
+        break;
+      case "speak":
+        speaking = !!data.on;
+        if (!speaking && model) {
+          var core = model.internalModel.coreModel;
+          if (core.getParameterIndex("ParamMouthOpenY") !== -1) core.setParameterValueById("ParamMouthOpenY", 0);
+        }
+        break;
+      case "play":
+        /* 火山合成回来的 WAV（data: URL）直接在页面里播，播完回报，应用据此结束「朗读中」 */
+        try {
+          if (audio) { audio.pause(); audio = null; }
+          audio = new Audio(data.wav);
+          speaking = true;
+          audio.onended = function () {
+            speaking = false;
+            audio = null;
+            send({ state: "speakend" });
+          };
+          audio.onerror = function () {
+            speaking = false;
+            audio = null;
+            send({ state: "error", message: "音频播放失败" });
+          };
+          audio.play().catch(function (e) { send({ state: "error", message: "音频被拒绝播放：" + e }); });
+        } catch (e) {
+          send({ state: "error", message: String(e) });
+        }
+        break;
+    }
+  });
+})();
+</script>
+</body>
+</html>

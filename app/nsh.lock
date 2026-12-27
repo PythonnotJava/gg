@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "gg-native",
+      "version": "1.0.0",
+      "path": "ext/gg-native",
+      "module": "gg-native"
+    },
+    {
+      "name": "live2d-server",
+      "version": "1.0.0",
+      "path": "ext/live2d-server",
+      "module": "live2d-server"
+    }
+  ]
+}
