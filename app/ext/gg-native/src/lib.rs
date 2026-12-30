@@ -1,11 +1,12 @@
 //! `gg-native`：应用自己的原生能力。
 //!
-//! 五个模块：
+//! 原生模块：
 //!   TtsVolcano   火山语音合成 + 原生播放（Windows 用 winmm 的 PlaySound，内存 WAV）
 //!   TtsSystem    系统语音（Windows 借 powershell + System.Speech）
 //!   LocalAssets  背景图与头像导入（压缩到 100×100，交本地静态服务）
 //!   Logs         读 / 清空应用日志（界面上的「日志」面板）
-//!   Models       列远端模型、测试连接
+//!   Models       列远端模型、测试连接、嵌入向量
+//!   Store        工作区会话和长期记忆
 //!   Files        附件：把用户选的文件收进数据目录，返回名字与大小
 
 use std::io::{Read as _, Write};
@@ -24,6 +25,7 @@ fn hide_console(cmd: &mut std::process::Command) {
 fn hide_console(_cmd: &mut std::process::Command) {}
 use std::path::{Path, PathBuf};
 mod mcp;
+mod memory;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -912,6 +914,53 @@ impl Models {
         Ok(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
     }
 
+    /// 只用于用户选中的 OpenAI 兼容嵌入服务。错误中不回显原文或密钥。
+    pub async fn embed(
+        base_url: String,
+        api_key: String,
+        model_id: String,
+        inputs_json: String,
+    ) -> Result<String, String> {
+        use std::io::Read;
+        let inputs: Vec<String> = serde_json::from_str(&inputs_json).map_err(|_| "嵌入输入有误")?;
+        if inputs.is_empty() || inputs.len() > 16 || inputs.iter().any(|v| v.len() > 4096)
+            || model_id.trim().is_empty() || base_url.trim().is_empty()
+        {
+            return Err("请检查嵌入模型和输入长度".into());
+        }
+        let url = format!("{}/embeddings", api_root(&base_url, "openai"));
+        let body = serde_json::json!({"model":model_id.trim(),"input":inputs});
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let mut request = agent.post(&url)
+            .timeout(std::time::Duration::from_secs(5))
+            .set("Content-Type", "application/json");
+        if !api_key.trim().is_empty() {
+            request = request.set("Authorization", &format!("Bearer {}", api_key.trim()));
+        }
+        let response = request.send_string(&body.to_string()).map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("嵌入服务 HTTP {code}"),
+            _ => "嵌入服务连接失败".to_owned(),
+        })?;
+        let value: serde_json::Value = serde_json::from_reader(response.into_reader().take(3_000_000))
+            .map_err(|_| "嵌入响应格式错误")?;
+        let rows = value["data"].as_array().ok_or("嵌入服务未返回向量")?;
+        if rows.len() != inputs.len() {
+            return Err("嵌入数量不符".into());
+        }
+        let mut vectors = vec![None; inputs.len()];
+        for (position, row) in rows.iter().enumerate() {
+            let index = row["index"].as_u64().unwrap_or(position as u64) as usize;
+            let vector = row["embedding"].as_array().ok_or("嵌入响应缺少向量")?;
+            if index >= vectors.len() || vectors[index].is_some() || vector.is_empty()
+                || vector.len() > 8192 || !vector.iter().all(|v| v.is_number())
+            {
+                return Err("嵌入向量格式错误".into());
+            }
+            vectors[index] = Some(vector);
+        }
+        serde_json::to_string(&vectors).map_err(|_| "无法处理嵌入响应".into())
+    }
+
     /// 真打一次最小对话请求，验证这张卡能不能用。
     pub async fn test(
         base_url: String,
@@ -1080,6 +1129,11 @@ fn store_file(workspace: &str, key: &str) -> Result<PathBuf, String> {
 
 #[module]
 impl Store {
+    /// 独立的本机长期记忆，按工作区隔离，所有工作区共享容量上限。
+    pub async fn memory(data_dir: String, workspace: String, request_json: String) -> Result<String, String> {
+        memory::request(&data_dir, &workspace, &request_json)
+    }
+
     /// 读一个键；不存在返回空串（不当成错误，方便首启）。
     pub async fn read(workspace: String, key: String) -> Result<String, String> {
         let file = store_file(&workspace, &key)?;

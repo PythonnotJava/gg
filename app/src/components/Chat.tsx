@@ -36,6 +36,8 @@ import { LogsPanel } from "./LogsPanel";
 import { AgentDialog } from "./AgentDialog";
 import { openWorkspace } from "../workspace";
 import { startIdleWalk, noteActivity } from "../idleWalk";
+import { openMemoryPanel, recalled } from "../memory";
+import { MemoryPanel } from "./MemoryPanel";
 import { ModelsPanel } from "./ModelsPanel";
 
 type TextSignal = { (): string; set(value: string): void };
@@ -101,6 +103,7 @@ export function Chat() {
       <If when={st.screen() === "settings" && mobile}><MobileSettings /></If>
       <If when={st.screen() === "logs"}><LogsPanel /></If>
       <If when={st.screen() === "models"}><ModelsPanel /></If>
+      <If when={st.screen() === "memory"}><MemoryPanel /></If>
       {/* 浮层放在对话条上方（舞台之外）：既能点，又不用收起角色 */}
       <DetailPanel />
       <HistoryPanel />
@@ -141,7 +144,7 @@ function reserveWidth(): number {
 }
 
 function panelOpen(): boolean {
-  /* 只有整页界面（设置/日志/模型卡）才收角色；
+  /* 整页界面（设置、日志、模型卡、记忆）收起角色；
      明细与记录改成在对话条上方弹出 + 岛屿让位，角色一直在。 */
   return st.screen() !== "chat" || st.attachOpen() || st.workspaceOpen() || !st.characterShown() || (mobile && !!st.detail());
 }
@@ -524,7 +527,9 @@ function Stage() {
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginRight: 4 }}>
           <Image src={logo} style={{ width: 26, height: 26, borderRadius: 8 }} />
-          <Text style={{ fontSize: 12.5, color: palette().text, opacity: 0.86 }}>GG Agent</Text>
+          <If when={!mobile || st.stageSize().width >= 355}>
+            <Text style={{ fontSize: 12.5, color: palette().text, opacity: 0.86 }}>GG Agent</Text>
+          </If>
         </View>
         <If when={!mobile}>
         {/* 工作目录：点开切换，悬停看完整路径 */}
@@ -567,6 +572,8 @@ function Stage() {
           active={st.screen() === "logs"}
           onPress={() => st.screen.set(st.screen() === "logs" ? "chat" : "logs")}
         /></If>
+        <MiniButton label="记忆" active={st.screen() === "memory" || recalled().length > 0}
+          onPress={() => openMemoryPanel()} />
         <MiniButton
           label="模型卡"
           active={st.screen() === "models"}
@@ -774,6 +781,7 @@ function Notes() {
           {(note) => (
             <View
               onPress={() => {
+                if (note().tag === "记忆") { openMemoryPanel(); return; }
                 const d = note().detail;
                 if (d) st.detail.set({ title: "明细", body: d });
               }}
@@ -929,7 +937,7 @@ function HistoryPanel() {
           </View>
           <View style={{ flex: 1 }} />
           <If when={!st.busy()}><MiniButton label="清空" onPress={() => {
-            st.history.set([]); clearContext(); clearResume();
+            st.history.set([]); clearContext(); clearResume(); recalled.set([]);
             st.detail.set(null); st.detailLast.set(null);
             st.echo.set(""); st.sayText.set(""); st.sayFull.set(""); void saveSession();
           }} /></If>

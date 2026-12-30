@@ -10,6 +10,7 @@
 import { Image, Picker, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { LocalAssets, Models } from "gg-native";
+import { embed } from "../memory";
 import { LIVE2D_PORT } from "../live2d";
 import { ACCENT, palette } from "../theme";
 import { st, type CompactionFidelity, type ModelCard } from "../store";
@@ -35,7 +36,7 @@ function blankCard(): ModelCard {
     modelId: "",
     contextWindow: 32768,
     maxOutputTokens: 4096,
-    isDefault: st.cards().length === 0,
+    isDefault: !st.cards().some(c => c.kind !== "embedding"),
     sortIndex: st.cards().length,
     kind: "chat",
   };
@@ -58,7 +59,11 @@ export function ModelsPanel() {
       message.set("请填写 Base URL 和模型 ID");
       return;
     }
-    if (draft.contextWindow < 4096 || draft.maxOutputTokens < 256) {
+    if (draft.kind === "embedding" && draft.protocol === "anthropic") {
+      message.set("嵌入模型需使用 OpenAI 兼容接口"); return;
+    }
+    if (draft.kind === "embedding") draft.isDefault = false;
+    if (draft.kind !== "embedding" && (draft.contextWindow < 4096 || draft.maxOutputTokens < 256)) {
       message.set("窗口至少 4096，最大输出至少 256"); return;
     }
     draft.name = draft.name.trim() || draft.modelId.trim();
@@ -81,6 +86,12 @@ export function ModelsPanel() {
     testing.set(true);
     testMsg.set(`测试中… ${card.modelId}`);
     try {
+      if (card.kind === "embedding") {
+        if (card.protocol === "anthropic") throw new Error("请选择 OpenAI 兼容的嵌入接口");
+        const result = await embed(card, ["记忆连接测试"]);
+        testMsg.set("✓ 嵌入服务已连接 · " + result[0]!.length + " 维");
+        return;
+      }
       const raw = await Models.test(card.baseUrl, card.apiKey, card.protocol, card.modelId);
       const r = JSON.parse(raw) as { ok: boolean; ms: number; reply: string };
       testMsg.set(`✓ 连通 · ${r.ms} ms · 模型回包：${r.reply}`);
@@ -214,7 +225,7 @@ export function ModelsPanel() {
                     const removed = card();
                     st.cards.update((list) => list.filter((c) => c.id !== removed.id));
                     if (removed.isDefault) {
-                      st.cards.update((list) => list.map((c, i) => ({ ...c, isDefault: i === 0 })));
+                      st.cards.update((list) => list.map(c => ({ ...c, isDefault: c === list.find(v => v.kind !== "embedding") })));
                     }
                   }}
                 />
@@ -334,7 +345,7 @@ function Card(props: {
       </View>
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-        <If when={!c().isDefault}>
+        <If when={!c().isDefault && c().kind !== "embedding"}>
           <MiniButton label="设为默认" onPress={props.onDefault} />
         </If>
         <MiniButton label="测试" onPress={props.onTest} />
@@ -557,6 +568,11 @@ function Editor(props: {
         </Text>
       </View>
 
+      <If when={live().kind === "embedding"}>
+        <Text style={{ color: palette().dim, fontSize: 12, lineHeight: 19 }}>
+          保存后到「记忆」中选择这张卡，才会向嵌入服务发送问题和记忆。
+        </Text>
+      </If>
       <If when={/^deepseek[-_]?v?4[.]1[-_]?flash(?:-\d+)?$/i.test(live().modelId.trim())}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <MiniButton label="填入 1M 上下文 · 384K 最大输出"

@@ -9,8 +9,8 @@ import { DEFAULT_PET, type PetSettings } from "./pet";
 
 export type Mode = "manual" | "auto";
 
-/** 顶栏三个入口 + 主界面 */
-export type Screen = "chat" | "logs" | "models" | "settings";
+/** 顶栏入口及主界面 */
+export type Screen = "chat" | "logs" | "models" | "settings" | "memory";
 
 /** 外观：默认跟随系统，可强制深/浅 */
 export type ThemeMode = "system" | "dark" | "light";

@@ -12,6 +12,7 @@ node_modules/
 # Local conversations, preferences and credentials
 .agent/
 workspaces.json
+gg-memory.sqlite3*
 .env
 .env.*
 !.env.example

@@ -282,7 +282,7 @@ export function Settings() {
             </Text>
             <Row label="角色专用模型卡" desc="留空则跟随默认卡片。">
               <Chips
-                options={[{ id: "", label: "跟随默认" }, ...st.cards().map((c) => ({ id: c.id, label: c.name }))]}
+                options={[{ id: "", label: "跟随默认" }, ...st.cards().filter(c => c.kind !== "embedding").map((c) => ({ id: c.id, label: c.name }))]}
                 value={st.pet().modelCardId}
                 onChange={(v) => setPet({ modelCardId: v })}
               />

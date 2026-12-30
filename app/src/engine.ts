@@ -6,6 +6,7 @@ import { settleResources } from "./resources";
 import { clearResume, runAgent } from "./harness";
 import { saveSession } from "./workspace";
 import { live2dDeferred } from "./live2d";
+import { handleMemoryCommand, learnFromUser } from "./memory";
 import { record } from "./context";
 import { sleep, Stopped } from "./transport";
 import { ask, interactive, parseDialog, resolveDialog } from "./dialogs";
@@ -140,10 +141,12 @@ export function toggleMode() { setMode(st.mode() === "auto" ? "manual" : "auto")
 export function send(text: string, files: Pick<Attachment,"name"|"path"|"size">[] = []) {
   if (!st.ready() || current?.stopped || (!text.trim() && !files.length)) return false;
   if (st.dialog() && !current) { pushNote("请先完成当前确认"); return false; }
+  if (!files.length && handleMemoryCommand(text)) return true;
   if (!activeCard()) {
     st.screen.set("models");
     return false;
   }
+  learnFromUser(text.trim());
   const body = text.trim() || "请查看附件";
   const prompt = body + (files.length ? "\n附件（用 file_info 和 read_lines 检查）：\n" +
     files.map(f => JSON.stringify({ name: f.name, path: f.path, bytes: f.size })).join("\n") : "");

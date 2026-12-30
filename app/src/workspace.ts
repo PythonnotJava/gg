@@ -15,6 +15,7 @@ import { Storage } from "nsh";
 import { showReply } from "./dialogue";
 import { Store, Workspace } from "gg-native";
 import { mobile } from "./platform";
+import { openMemory } from "./memory";
 import { clearResume } from "./harness";
 import { st, pushHistory, type HistoryLine } from "./store";
 import { clearContext, exportContext, importContext } from "./context";
@@ -96,6 +97,7 @@ async function switchWorkspace(path: string, skipSave: boolean) {
   st.deliverables.set([]); st.attachments.set([]); st.notes.set([]);
   st.mode.set("manual"); st.askPolicy.set("auto");
   st.workspace.set(target);
+  await openMemory(target);
   await Storage.setItem("ggagent.workspace", target);
   try {
     const list = await Store.remember(process.dataDir ?? "", target);
