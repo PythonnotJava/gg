@@ -5,6 +5,7 @@ import { st } from "../store";
 import { palette } from "../theme";
 import { MiniButton } from "./Chat";
 import { LIVE_MODELS } from "../live2d";
+import { MobileVoice } from "./MobileVoice";
 import { DialogueLimit } from "./DialogueLimit";
 import { discoverResources } from "../resources";
 
@@ -48,6 +49,7 @@ export function MobileSettings() {
             }</Each>
           </View>
           <If when={!!st.liveFailure()}><Text style={{ color: palette().dim, fontSize: 12 }}>{st.liveFailure()}</Text></If>
+          <MobileVoice />
           <Text style={{ color: palette().text }}>角色设定</Text>
           <Input multiline value={st.pet().personality} onChange={e => st.pet.update(p => ({ ...p, personality: e.value }))}
             placeholder="名字、性格、说话习惯…" style={{ ...box(), height: 110 }} />

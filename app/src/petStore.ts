@@ -13,13 +13,18 @@ import { Storage, effect } from "nsh";
 import { Files } from "gg-native";
 import { st } from "./store";
 import { normalizeDialogueLimit } from "./pet";
+import { mobile } from "./platform";
 import { MODEL_FILES } from "./live2d";
 
 function applySavedPet(saved: Record<string, unknown>) {
   const id = String(saved.petLive2dModel ?? "");
-  // 旧版加载超时会把备用角色写进存档。升级时重新尝试内置 Live2D。
+  // 旧存档可能指向已经移除的自绘角色。
+  const { skinId: _legacySkin, ...settings } = saved;
   const model = Object.prototype.hasOwnProperty.call(MODEL_FILES, id) ? id : "hiyori_free";
-  st.pet.update(p => ({ ...p, ...saved, petLive2dModel: model,
+  st.pet.update(p => ({ ...p, ...settings, petLive2dModel: model,
+    ttsEngine: saved.ttsEngine === "volcano" ? "volcano" : saved.ttsEngine === "system" && !mobile ? "system" : "none",
+    volcanoApiKey: typeof saved.volcanoApiKey === "string" ? saved.volcanoApiKey : "",
+    volcanoVoiceType: typeof saved.volcanoVoiceType === "string" ? saved.volcanoVoiceType : p.volcanoVoiceType,
     dialogueLimit: normalizeDialogueLimit(saved.dialogueLimit) }));
   st.characterShown.set(st.pet().visible);
 }

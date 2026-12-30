@@ -53,6 +53,52 @@ impl TtsVolcano {
         Ok(duration)
     }
 
+    /// 把合成的 WAV 放在应用私有目录，供手机的 AudioPlayer 播放。
+    pub async fn prepare_wav(
+        data_dir: String,
+        api_key: String,
+        speaker: String,
+        text: String,
+        speed: i32,
+        loudness: i32,
+    ) -> Result<String, String> {
+        let dir = voice_dir(&data_dir)?;
+        let wav = synth(api_key, speaker, text, speed, loudness)?;
+        std::fs::create_dir_all(&dir).map_err(|_| "无法创建语音临时目录")?;
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "系统时间异常")?.as_nanos().to_string();
+        let path = dir.join(format!("{id}.wav"));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true)
+            .open(&path).map_err(|_| "无法创建临时音频")?;
+        if file.write_all(&wav).is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err("临时音频写入失败".into());
+        }
+        Ok(serde_json::json!({"id":id, "path":path, "ms":wav_duration_ms(&wav)}).to_string())
+    }
+
+    /// 释放一段已播放的语音，空编号只在应用启动时清理上次异常退出的片段。
+    pub async fn release_wav(data_dir: String, id: String) -> Result<bool, String> {
+        let dir = voice_dir(&data_dir)?;
+        let valid = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if valid(&id) {
+            return Ok(std::fs::remove_file(dir.join(format!("{id}.wav"))).is_ok());
+        }
+        if id.is_empty() {
+            if let Ok(files) = std::fs::read_dir(dir) {
+                for entry in files.flatten() {
+                    let name = entry.file_name();
+                    if name.to_str().and_then(|s| s.strip_suffix(".wav")).is_some_and(valid) {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// 只合成，返回 `data:audio/wav;base64,…`（网页里播放用）。
     pub async fn speak(
         api_key: String,
@@ -64,6 +110,14 @@ impl TtsVolcano {
         let wav = synth(api_key, speaker, text, speed, loudness)?;
         Ok(format!("data:audio/wav;base64,{}", B64.encode(wav)))
     }
+}
+
+fn voice_dir(data_dir: &str) -> Result<PathBuf, String> {
+    let base = Path::new(data_dir);
+    if !base.is_absolute() {
+        return Err("应用数据目录不可用".into());
+    }
+    Ok(base.join("gg-tts-cache"))
 }
 
 fn synth(api_key: String, speaker: String, text: String, speed: i32, loudness: i32) -> Result<Vec<u8>, String> {
@@ -224,7 +278,7 @@ fn play_wav(wav: &[u8]) -> Result<(), String> {
 
 #[cfg(not(windows))]
 fn play_wav(_wav: &[u8]) -> Result<(), String> {
-    Err("当前平台还没有接原生播放（Windows 用 winmm，其它平台待补）".into())
+    Err("该平台请用 AudioPlayer 播放合成的 WAV".into())
 }
 
 /* ───────────────────── 系统语音（SAPI） ───────────────────── */
@@ -283,7 +337,7 @@ impl TtsSystem {
         }
         #[cfg(not(windows))]
         {
-            let _ = (sapi_rate, sapi_volume);
+            let _ = (sapi_rate, sapi_volume, estimate);
             Err("系统语音目前只接了 Windows（SAPI）".into())
         }
     }

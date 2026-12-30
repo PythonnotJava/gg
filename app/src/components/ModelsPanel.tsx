@@ -490,6 +490,7 @@ function Editor(props: {
       <Field label="Base URL">
         <Input
           value={live().baseUrl}
+          keyboardType="url" autoCorrect={false} autoCapitalize="none"
           onChange={({ value }) => set({ baseUrl: value })}
           placeholder={PROTOCOLS.find((p) => p.id === live().protocol)?.hint ?? ""}
           style={field()}
@@ -509,6 +510,7 @@ function Editor(props: {
         <Text style={{ fontSize: 11.5, color: palette().faint, width: 64 }}>模型</Text>
         <Input
           value={live().modelId}
+          keyboardType="url" autoCorrect={false} autoCapitalize="none"
           onChange={({ value }) => set({ modelId: value })}
           placeholder="填写模型 ID"
           style={{ ...field(), minWidth: 140, flexGrow: 1 }}

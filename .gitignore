@@ -13,6 +13,7 @@ node_modules/
 .agent/
 workspaces.json
 gg-memory.sqlite3*
+gg-tts-cache/
 .env
 .env.*
 !.env.example

@@ -13,12 +13,11 @@ import { LocalAssets } from "gg-native";
 import { ACCENT, AUTO, OK, palette } from "../theme";
 import { st } from "../store";
 import { BUILTIN_INSTRUCTIONS, EMOTIONS, type PetSettings } from "../pet";
-import { MOTION_GROUPS } from "../character";
-import { speak } from "../tts";
+import { speak, voicePhase } from "../tts";
 import { activateResource, discoverResources, loadResource, releaseAll, releaseResource } from "../resources";
 import { setupTray } from "../tray";
 import { DialogueLimit } from "./DialogueLimit";
-import { LIVE2D_PORT, live2dUrl, LIVE_MODELS } from "../live2d";
+import { LIVE2D_PORT, live2dUrl, LIVE_MODELS, MOTION_GROUPS } from "../live2d";
 
 const setPet = (patch: Partial<PetSettings>) => {
   st.pet.update((p) => ({ ...p, ...patch }));
@@ -145,7 +144,7 @@ export function Settings() {
       const full = `http://127.0.0.1:${LIVE2D_PORT}${url}`;
       st.bg.set({ kind: "image", url: full });
       void Storage.setItem("ggagent.bg", JSON.stringify(st.bg()));
-      bgStatus.set(`已换成这张背景：${url.split("/").pop()}（内置绑骨下铺满整屏；切到 Live2D 岛屿时它会被 WebView 盖住）`);
+      bgStatus.set(`已换成这张背景：${url.split("/").pop()}`);
       bgStatus.set(`已换成这张背景：${url.split("/").pop()}`);
     } catch (e) {
       bgStatus.set(e instanceof Error ? e.message : String(e));
@@ -350,17 +349,10 @@ export function Settings() {
               <Btn
                 label="念一句"
                 onPress={async () => {
-                  const pet = st.pet();
-                  st.speaking.set(true);
-                  voiceStatus.set("朗读中…");
-                  const res = await speak("我在这儿，声音还听得清吗？", {
-                    engine: pet.ttsEngine === "none" ? "volcano" : pet.ttsEngine,
-                    speechRate: pet.speechRate,
-                    loudness: pet.loudness,
-                    volcanoKey: pet.volcanoApiKey,
-                    volcanoVoice: pet.volcanoVoiceType,
-                  });
-                  st.speaking.set(false);
+                  if (st.pet().ttsEngine === "none") { voiceStatus.set("请先选择语音引擎"); return; }
+                  if (voicePhase() !== "idle") return;
+                  voiceStatus.set("正在试听…");
+                  const res = await speak("我在这儿，声音还听得清吗？");
                   voiceStatus.set(
                     res.ok
                       ? `已朗读 · 约 ${((res.durationMs ?? 0) / 1000).toFixed(1)} 秒`
@@ -472,7 +464,7 @@ export function Settings() {
             <Row label="角色资料" desc="工作区副本不包含语音密钥，模型卡仅保存在本机。">
               <Text style={{ fontSize: 12, color: palette().dim }}>.agent/pet.config.json</Text>
             </Row>
-            <Row label="形象来源" desc={st.liveReady() && !st.liveFailure() ? "Live2D 服务就绪，立绘显示在主舞台" : "使用内置角色"}>
+            <Row label="形象来源" desc={st.liveReady() && !st.liveFailure() ? "Live2D 服务就绪，立绘显示在主舞台" : st.liveFailure() || "正在加载 Live2D"}>
               <Text style={{ fontSize: 12, color: palette().dim }}>{st.pet().petLive2dModel}</Text>
             </Row>
             <View style={{ height: 24 }} />

@@ -31,6 +31,8 @@
   "capabilities": {
     "application": true,
     "picker": true,
+    "audio": true,
+    "fs": { "read": ["${dataDir}/gg-tts-cache"] },
     "openUrl": { "schemes": ["https", "http"] },
     "windows": {
       "max": 4

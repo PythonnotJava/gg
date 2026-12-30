@@ -1,12 +1,6 @@
-/**
- * Live2D 岛屿的桥。
- *
- * 参考项目里的 live2dBridge 承担同样的角色：一个模块级转发口。内置绑骨（Canvas 兜底）
- * 不需要它，真 Cubism 模型（WebView 岛屿）注册进来。上层只调这些函数，不关心谁在画。
- *
- * 位移（move）与语音播放（play）也在同一条通道上：角色的位移发生在**页面内部**，
- * WebView 本身不动，这样拖动不会有残影。
- */
+/** 主舞台与 Live2D WebView 之间的指令。 */
+export const MOTION_GROUPS = ["Idle", "Tap", "Tap@Body", "Flick", "FlickDown", "Nod", "Shake", "Jump"];
+
 export type Live2dCommand =
   | { cmd: "emotion"; name: string }
   | { cmd: "motion"; group: string }

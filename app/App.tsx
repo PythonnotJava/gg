@@ -9,6 +9,7 @@ import { onClosePressed, rememberMainWindow } from "./src/tray";
 import { mobile } from "./src/platform";
 import { st, pushNote } from "./src/store";
 import { start } from "./src/engine";
+import { clearVoiceCache } from "./src/tts";
 import { refreshReply } from "./src/dialogue";
 
 async function restore() {
@@ -26,6 +27,7 @@ async function restore() {
   catch (e) { pushNote("工作目录不可用，请重新选择", { level: "warn", detail: String(e) }); }
   // 首次安装时，工作区初始化会创建数据目录，必须先于立绘服务。
   await initPet();
+  await clearVoiceCache();
   if (!mobile || process.platform === "android") {
     try {
       const port = await Live2dServer.start(process.dataDir ?? "", LIVE2D_PORT);
@@ -33,7 +35,7 @@ async function restore() {
       st.liveReady.set(true);
     } catch (e) {
       st.liveFailure.set("立绘服务不可用，请重新启动应用。");
-      pushNote("立绘服务不可用，已启用简易角色", { level: "warn", detail: String(e) });
+      pushNote(st.liveFailure(), { level: "warn", detail: String(e) });
     }
   }
   refreshReply();

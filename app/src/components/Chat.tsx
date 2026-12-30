@@ -10,7 +10,7 @@
  * 角色的位移在页面内部做（PIXI 容器），原生这边只移动一个透明的拖动手势层。
  * 这样拖动时不会有原生子视图搬动导致的残影/掉帧。
  */
-import { Canvas, cleanup, Keyboard, Image, Picker, Scroll, Storage, Text, View, WebView, effect, signal, type WebViewRef } from "nsh";
+import { cleanup, Keyboard, Image, Picker, Scroll, Storage, Text, View, WebView, effect, signal, type WebViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { Files, Shell } from "gg-native";
 import { Menu } from "nsh/desktop";
@@ -20,7 +20,6 @@ import { ACCENT, AUTO, BAR_HEIGHT, OK, palette, stageStyle } from "../theme";
 import { st, pushNote, activeCard } from "../store";
 import * as engine from "../engine";
 import { bindLive2d, live2dMove, live2dPad, live2dSpeaking, live2dUrl } from "../live2d";
-import { frame, rig, startFrameLoop } from "../rigHost";
 import { mobile } from "../platform";
 import { clearContext } from "../context";
 import { clearResume } from "../harness";
@@ -30,7 +29,7 @@ import { WebLink } from "./WebLink";
 import { answerLinks } from "../forms";
 import { Waiting } from "./Waiting";
 import { MobileSettings } from "./MobileSettings";
-import { speak } from "../tts";
+import { speak, stopSpeaking, voicePhase } from "../tts";
 import { Settings } from "./Settings";
 import { LogsPanel } from "./LogsPanel";
 import { AgentDialog } from "./AgentDialog";
@@ -43,7 +42,6 @@ import { ModelsPanel } from "./ModelsPanel";
 type TextSignal = { (): string; set(value: string): void };
 
 export function Chat() {
-  startFrameLoop();
   startIdleWalk();
   /* 记住最后一次的明细：面板关了之后还能点「明细」再打开 */
   effect(() => {
@@ -454,7 +452,7 @@ function clampOffset(x: number, y: number) {
   /* 岛屿铺满舞台，所以可以给足范围：真正的边界由页面按画布夹住（模型始终完整可见） */
   /* 不再在这里钳制：窗口最大化时也要能拖到边缘。
      真正的边界由页面按画布尺寸夹住（模型始终完整可见）。 */
-  if (mobile || st.pet().petLive2dModel === "builtin_xiaoji") {
+  if (mobile) {
     const w = st.stageSize().width * 0.32, h = st.stageSize().height * 0.18;
     return { x: Math.max(-w, Math.min(x, w)), y: Math.max(-h, Math.min(y, h)) };
   }
@@ -470,7 +468,7 @@ function saneOffset(x: number, y: number) {
 /* ───────────── 舞台 ───────────── */
 
 function Stage() {
-  const live = () => st.ready() && st.liveReady() && !st.liveFailure() && st.pet().petLive2dModel !== "builtin_xiaoji";
+  const live = () => st.ready() && st.liveReady() && !st.liveFailure();
   return (
     <View
       style={{
@@ -481,20 +479,14 @@ function Stage() {
       }}
       onLayout={(e) => st.stageSize.set({ width: e.bounds.size.width, height: e.bounds.size.height })}
     >
-      <If when={!panelOpen() && !live()}>
-        <Canvas style={{ position: "absolute", top: 52, bottom: 0, left: 0, right: 0 }}
-          draw={(cx, size) => {
-            const time = frame();
-            if (size.width < 1 || size.height < 1) return;
-            cx.save();
-            cx.translate(st.charOffset().x, st.charOffset().y);
-            rig().setSkin(st.pet().skinId);
-            rig().paint(cx, size.width, size.height, time);
-            cx.restore();
-          }} />
+      <If when={!panelOpen() && !!st.liveFailure()}>
+        <View style={{position:"absolute", top:60, bottom:72, left:24, right:24, justifyContent:"center", alignItems:"center", gap:12}}>
+          <Text style={{fontSize:14, color:palette().dim, textAlign:"center"}}>{st.liveFailure()}</Text>
+          <If when={st.liveReady()}>
+            <MiniButton label="重新加载形象" onPress={() => st.liveFailure.set("")} />
+          </If>
+        </View>
       </If>
-      {/* Live2D 岛屿是原生 WebView：它会盖住任何应用绘制的背景图 */}
-
       {/* Live2D 岛屿：铺满舞台、不吃输入（pointerEvents box-none），角色自己画在中间 */}
       <If when={live() && !panelOpen() && st.pet().petLive2dModel === "hiyori_free"}>
         <Live2dIsland model="hiyori_free" />
@@ -507,7 +499,7 @@ function Stage() {
       </If>
 
       {/* 拖动手势层：铺在岛屿上面，长按 180ms 后可拖（只改偏移，WebView 不动） */}
-      <If when={!panelOpen()}><DragLayer /></If>
+      <If when={live() && !panelOpen()}><DragLayer /></If>
 
 
       <View
@@ -614,8 +606,8 @@ function Live2dIsland(props: { model: string }) {
   const fallback = (reason: string) => {
     if (disposed) return;
     console.log("[live2d] " + props.model + " " + reason);
-    st.liveFailure.set("加载失败，暂用简易角色。点选形象后关闭设置可重试。");
-    pushNote("Live2D 加载失败，已暂用简易角色", { tag: "Live2D", level: "warn", detail: reason });
+    st.liveFailure.set("Live2D 加载失败，可以重试或在设置中切换形象。");
+    pushNote("Live2D 加载失败", { tag: "Live2D", level: "warn", detail: reason });
   };
   // Android 首次启动 WebView 和解码贴图会花些时间，超时只影响本次显示。
   const retry = () => {
@@ -690,7 +682,6 @@ function Live2dIsland(props: { model: string }) {
   );
 }
 
-/** 内置绑骨（兜底）：同样的位置、同样的拖动 */
 /**
  * 拖动手势层：一个透明视图，覆盖角色所在区域，负责长按 180ms 后拖动与单击。
  *
@@ -1045,35 +1036,15 @@ function DialogueBar(props: { draft: TextSignal; submit: () => void }) {
     if (mobile && !props.draft()) Keyboard.dismiss();
   };
   const doSpeak = async () => {
-    const text = st.sayFull();
-    if (!text) return;
-    const pet = st.pet();
-    if (pet.ttsEngine === "none") {
-      st.detail.set({ title: "语音", body: "语音引擎是关闭的 —— 在角色设置里选一个。" });
+    if (voicePhase() !== "idle") { stopSpeaking(); return; }
+    if (st.pet().ttsEngine === "none") {
+      if (mobile) st.screen.set("settings");
+      else st.detail.set({title:"语音",body:"请在角色设置中选择语音引擎。"});
       return;
     }
-    st.speaking.set(true);
-    live2dSpeaking(true);
-    const res = await speak(text, {
-      engine: pet.ttsEngine,
-      speechRate: pet.speechRate,
-      loudness: pet.loudness,
-      volcanoKey: pet.volcanoApiKey,
-      volcanoVoice: pet.volcanoVoiceType,
-    });
-    live2dSpeaking(false);
-    if (!res.ok && !res.silent) {
-      st.speaking.set(false);
-      st.detail.set({ title: "语音失败", body: res.error ?? "" });
-      return;
-    }
-    if (res.ok && res.durationMs) {
-      /* 原生播放跑在后台线程：按估算时长维持「朗读中」，并给一句可见的回执 */
-      pushNote(`朗读中 · 约 ${(res.durationMs / 1000).toFixed(1)} 秒`, { tag: "语音" });
-      setTimeout(() => st.speaking.set(false), Math.max(400, res.durationMs));
-    } else {
-      st.speaking.set(false);
-    }
+    if (!st.sayFull()) { pushNote("还没有可以朗读的台词"); return; }
+    const res = await speak(st.sayFull());
+    if (!res.ok && !res.silent) st.detail.set({title:"语音失败",body:res.error || "朗读失败"});
   };
 
   return (
@@ -1091,9 +1062,11 @@ function DialogueBar(props: { draft: TextSignal; submit: () => void }) {
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: mobile ? 5 : 8 }}>
-        <View style={{ paddingHorizontal: 10, paddingVertical: 1, borderRadius: 8, backgroundColor: ACCENT }}>
-          <Text style={{ fontSize: 12, color: "#ffffff" }}>Agent</Text>
-        </View>
+        <If when={!mobile || (st.stageSize().width >= 350 && !st.busy() && !st.detailLast())}>
+          <View style={{ paddingHorizontal: 10, paddingVertical: 1, borderRadius: 8, backgroundColor: ACCENT }}>
+            <Text style={{ fontSize: 12, color: "#ffffff" }}>Agent</Text>
+          </View>
+        </If>
         <If when={st.detailLast() !== null}>
           <MiniButton
             label="明细"
@@ -1109,7 +1082,10 @@ function DialogueBar(props: { draft: TextSignal; submit: () => void }) {
         </If>
         <View style={{ flex: 1 }} />
         <MiniButton label="记录" active={st.historyOpen()} onPress={() => st.historyOpen.set(!st.historyOpen())} />
-        <If when={!mobile}><MiniButton label={st.speaking() ? "朗读中" : "朗读"} active={st.speaking()} onPress={doSpeak} /></If>
+        <If when={!mobile || !st.busy() || voicePhase() !== "idle"}>
+          <MiniButton label={voicePhase() === "idle" ? "朗读" : mobile ? (voicePhase() === "playing" ? "停读" : "取消") :
+            (voicePhase() === "playing" ? "朗读中" : "合成中")} active={voicePhase() !== "idle"} onPress={doSpeak} />
+        </If>
         <MiniButton
           label={st.attachments().length ? `附件 · ${st.attachments().length}` : "附件"}
           active={st.attachOpen()}

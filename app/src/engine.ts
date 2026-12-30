@@ -1,7 +1,6 @@
 import { st, activeCard, pushHistory, pushNote, type Mode, type Attachment } from "./store";
-import { applyEmotion, shouldSpeak } from "./pet";
-import { rig } from "./rigHost";
-import { speak } from "./tts";
+import { shouldSpeak } from "./pet";
+import { speak, stopSpeaking } from "./tts";
 import { settleResources } from "./resources";
 import { clearResume, runAgent } from "./harness";
 import { saveSession } from "./workspace";
@@ -17,7 +16,6 @@ export { condense } from "./dialogue";
 type Job = { stopped: boolean; inbox: string[] };
 let current: Job | undefined;
 function emotion(name: string) {
-  applyEmotion(rig(), name);
   live2dDeferred({ cmd: "emotion", name });
 }
 async function say(answer: string, job: Job) {
@@ -42,13 +40,9 @@ async function say(answer: string, job: Job) {
   body = st.sayFull();
   const pet = st.pet();
   if (job.stopped || job.inbox.length || pet.ttsEngine === "none" || !shouldSpeak(body, pet.ttsMaxLength)) return;
-  st.speaking.set(true);
-  rig().setSpeaking(true);
-  void speak(body, { engine: pet.ttsEngine, speechRate: pet.speechRate, loudness: pet.loudness,
-    volcanoKey: pet.volcanoApiKey, volcanoVoice: pet.volcanoVoiceType }).then(async res => {
-    if (!res.ok && !res.silent) pushNote(res.error || "语音失败", { level: "warn" });
-    if (res.durationMs) await sleep(res.durationMs);
-  }).finally(() => { rig().setSpeaking(false); st.speaking.set(false); });
+  void speak(body).then(res => {
+    if (!res.ok && !res.silent) pushNote(res.error || "语音失败", { level:"warn" });
+  });
 }
 
 function take(job: Job) {
@@ -77,7 +71,6 @@ async function run(text: string, askAboutFiles = false) {
       st.detailLast.set(null);
       st.preview.set("");
       st.thinking.set(true);
-      rig().setThinking(true);
       emotion("curious");
       const answer = await runAgent(text, {
         check, changed: () => job.inbox.length > 0, take: () => take(job),
@@ -94,7 +87,6 @@ async function run(text: string, askAboutFiles = false) {
       });
       check();
       st.thinking.set(false);
-      rig().setThinking(false);
       st.phase.set(null);
       emotion("neutral");
       await say(answer, job);
@@ -118,7 +110,6 @@ async function run(text: string, askAboutFiles = false) {
     current = undefined;
     st.queued.set(0);
     st.thinking.set(false);
-    rig().setThinking(false);
     st.phase.set(null);
     st.busy.set(false);
     settleResources();
@@ -146,6 +137,7 @@ export function send(text: string, files: Pick<Attachment,"name"|"path"|"size">[
     st.screen.set("models");
     return false;
   }
+  stopSpeaking();
   learnFromUser(text.trim());
   const body = text.trim() || "请查看附件";
   const prompt = body + (files.length ? "\n附件（用 file_info 和 read_lines 检查）：\n" +
@@ -174,7 +166,6 @@ export function stop() {
 export function poke() {
   if (current || st.dialog()) return;
   emotion("shy");
-  rig().playMotion("Tap");
   live2dDeferred({ cmd: "motion", group: "Tap" });
   pushNote("我在听。");
 }
