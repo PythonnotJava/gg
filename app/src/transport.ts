@@ -109,7 +109,10 @@ async function request(card: ModelCard, messages: Message[], tools: string, max:
           truncated: snap.finish_reason === "length",
         };
       }
-      const next = raw.length ? "准备调用工具" : snap.text ? "整理回答" : snap.reasoning ? "正在推敲" : "";
+      const writing = raw.find(t => t.name === "write_file");
+      const chars = writing?.arguments?.length ?? 0;
+      const next = writing ? "生成文件" + (chars >= 100 ? " · " + (Math.floor(chars / 100) / 10).toFixed(1) + "k 字符" : "中")
+        : raw.length ? "准备调用工具" : snap.text ? "整理回答" : snap.reasoning ? "正在推敲" : "";
       if (next && next !== phase) { phase = next; c.phase(next); }
       await sleep(received > 64000 ? 350 : 90);
     }

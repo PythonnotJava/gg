@@ -10,7 +10,7 @@ import { DEFAULT_PET, type PetSettings } from "./pet";
 export type Mode = "manual" | "auto";
 
 /** 顶栏入口及主界面 */
-export type Screen = "chat" | "logs" | "models" | "imageSupport" | "settings" | "memory";
+export type Screen = "chat" | "logs" | "models" | "imageSupport" | "preview" | "files" | "filePreview" | "settings" | "memory";
 
 /** 外观：默认跟随系统，可强制深/浅 */
 export type ThemeMode = "system" | "dark" | "light";
@@ -248,6 +248,15 @@ export function pushNote(text: string, opts?: { tag?: string; detail?: string; l
     st.notes.update((list) => list.filter((n) => n.id !== item.id));
   }, 4200);
   if (opts?.detail) pushHistory({ kind: "sys", text, detail: opts.detail });
+}
+
+// 只认写文件工具实际返回的路径，不把对话文本中的任意路径当作可预览内容。
+export function writtenPage(line: HistoryLine): string {
+  if (line.kind !== "sys" || line.text !== "写入文件" || !line.detail) return "";
+  try {
+    const {path, bytes} = JSON.parse(line.detail);
+    return typeof path === "string" && Number.isFinite(bytes) && /\.html?$/i.test(path) ? path : "";
+  } catch { return ""; }
 }
 
 /** 当前生效的对话卡片：默认卡，没有就取第一张 chat 卡 */

@@ -145,6 +145,16 @@ export const localTools: ToolDef[] = [
     },
   },
   {
+    name: "create_directory",
+    description: "按用户要求在当前工作目录内建立文件夹，可建多级。已有目录保持原样。写文件时父目录会自动建立，无需先调用。",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string", description: "工作区内的相对路径" } },
+      required: ["path"],
+    },
+    run: args => Files.createDir(st.workspace(), str(args.path)),
+  },
+  {
     name: "write_file",
     description:
       "在工作目录里写一个文件（相对路径；父目录自动建）。写代码/脚本/文档都用它。写完把路径告诉用户。",
@@ -225,12 +235,13 @@ export async function execute(tool: ToolDef, args: Record<string, unknown>, chec
       typeof v === type)) throw new Error("参数类型错误 " + k);
   }
   check();
-  if (["write_file","run_code","run_command"].includes(tool.name)) {
-    if (!desktopTools && tool.name !== "write_file") throw new Error("当前平台不支持命令执行");
+  const create = tool.name === "create_directory";
+  if (create || ["write_file","run_code","run_command"].includes(tool.name)) {
+    if (!desktopTools && !create && tool.name !== "write_file") throw new Error("当前平台不支持命令执行");
     if (st.mode() === "manual" || st.askPolicy() === "always" || String(args.path).includes(".agent")) {
-      const target = args.command ?? args.path ?? args.filename;
+      const target = create || tool.name === "write_file" ? args.path : args.command ?? args.filename;
       const content = typeof args.content === "string" ? "\n" + args.content : "";
-      if (!await confirmAction((tool.name === "write_file" ? "写入 " : "执行 ") + target +
+      if (!await confirmAction((create ? "新建目录 " : tool.name === "write_file" ? "写入 " : "执行 ") + target +
         (args.args ? " " + args.args : "") + "？" + content)) throw new Error("用户未授权，请停止这个操作");
     }
   }

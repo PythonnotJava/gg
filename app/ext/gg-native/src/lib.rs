@@ -502,6 +502,46 @@ fn within(workspace: &str, path: &str) -> Result<PathBuf, String> {
 }
 
 
+// 目录浏览和工具共享同一套工作区路径检查。浏览器不展示内部会话和服务配置。
+fn directory_page(workspace: &str, path: &str, offset: usize, limit: usize, browser: bool) -> Result<String, String> {
+    let rel = if browser { path } else { path.trim() };
+    let dir = within(workspace, rel)?;
+    if !dir.is_dir() {
+        return Err(format!("不是目录：{}", dir.display()));
+    }
+    let mut items: Vec<(String, serde_json::Value)> = Vec::new();
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("读目录失败：{e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
+        if browser && rel == ".agent" && matches!(name.as_str(), ".store" | ".mcp" | "pet.config.json") {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        items.push((
+            name.clone(),
+            serde_json::json!({
+                "name": name,
+                "dir": is_dir,
+                "size": size,
+                "modified": modified,
+            }),
+        ));
+    }
+    items.sort_by_cached_key(|(name, info)| (browser && info["dir"] != true, name.to_lowercase(), name.clone()));
+    let total = items.len();
+    let entries: Vec<_> = items.into_iter().skip(offset).take(limit).map(|(_, v)| v).collect();
+    Ok(serde_json::json!({ "entries": entries, "total": total, "path": rel }).to_string())
+}
+
 #[module]
 impl Files {
     /// 收一个文件；返回 `{"name":…,"size":…,"path":…}`。
@@ -777,41 +817,38 @@ impl Files {
         path: String,
         limit: u32,
     ) -> Result<String, String> {
-        let rel = path.trim();
-        let dir = within(&workspace, rel)?;
-        if !dir.is_dir() {
-            return Err(format!("不是目录：{}", dir.display()));
+        directory_page(&workspace, &path, 0, limit.clamp(1, 500) as usize, false)
+    }
+
+    /// 文件界面每次返回 50 项，文件夹优先。
+    pub async fn browse(workspace: String, path: String, offset: u32) -> Result<String, String> {
+        directory_page(&workspace, &path, offset as usize, 50, true)
+    }
+
+    /// 不覆盖文件，也不允许 Agent 直接建立内部配置目录。
+    pub async fn create_dir(workspace: String, path: String) -> Result<String, String> {
+        let rel = path.trim().replace('\\', "/");
+        let parts: Vec<_> = rel.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+        if parts.is_empty() || (parts[0].eq_ignore_ascii_case(".agent") && parts.get(1) != Some(&"out")) {
+            return Err("请指定工作区内的项目目录或 .agent/out 下的子目录".into());
         }
-        let mut items: Vec<(String, serde_json::Value)> = Vec::new();
-        let entries = std::fs::read_dir(&dir).map_err(|e| format!("读目录失败：{e}"))?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
-            let meta = entry.metadata().ok();
-            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-            let modified = meta
-                .as_ref()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            items.push((
-                name.clone(),
-                serde_json::json!({
-                    "name": name,
-                    "dir": is_dir,
-                    "size": size,
-                    "modified": modified,
-                }),
-            ));
-        }
-        items.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-        let total = items.len();
-        let take = limit.clamp(1, 500) as usize;
-        let list: Vec<serde_json::Value> = items.into_iter().take(take).map(|(_, v)| v).collect();
-        Ok(serde_json::json!({ "entries": list, "total": total, "path": rel })
-            .to_string())
+        let dir = within(&workspace, &rel)?;
+        let existed = dir.is_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败：{e}"))?;
+        Ok(serde_json::json!({ "path": rel, "created": !existed }).to_string())
+    }
+
+    /// 本地预览不读取无限长的行，也不把二进制当成文本。
+    pub async fn preview_text(workspace: String, path: String) -> Result<String, String> {
+        use std::io::Read;
+        let full = readable(&workspace, &path)?;
+        if !full.is_file() { return Err("文件已移走或不存在".into()); }
+        let mut bytes = Vec::new();
+        std::fs::File::open(full).map_err(|e| e.to_string())?
+            .take(1_048_577).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() > 1_048_576 { return Err("仅支持预览 1 MB 以内的文本文件".into()); }
+        if bytes.contains(&0) { return Err("暂不支持预览这种文件".into()); }
+        String::from_utf8(bytes).map_err(|_| "仅支持预览 UTF-8 文本".into())
     }
 
     /// 按行读一段：从第 `offset` 行（从 0 算）开始取 `limit` 行。
@@ -1185,7 +1222,11 @@ impl Workspace {
         if data_dir.is_empty() {return Err("缺少应用数据目录".into());}
         let dir = PathBuf::from(data_dir).join("workspace");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        Ok(dir.display().to_string())
+        let root = dir.display().to_string();
+        for rel in [".agent/out", ".agent/.attachments"] {
+            std::fs::create_dir_all(within(&root, rel)?).map_err(|e| format!("准备手机工作目录失败：{e}"))?;
+        }
+        Ok(root)
     }
 
     /// 这个路径能不能当工作目录：`{"ok":true,"path":"…","store":"…"}`。

@@ -4,6 +4,7 @@ import { speak, stopSpeaking } from "./tts";
 import { settleResources } from "./resources";
 import { clearResume, runAgent } from "./harness";
 import { saveSession } from "./workspace";
+import { mobile } from "./platform";
 import { live2dDeferred } from "./live2d";
 import { handleMemoryCommand, learnFromUser } from "./memory";
 import { record } from "./context";
@@ -135,6 +136,11 @@ export function toggleMode() { setMode(st.mode() === "auto" ? "manual" : "auto")
 
 export function send(text: string, files: Pick<Attachment,"name"|"path"|"size">[] = []) {
   if (!st.ready() || current?.stopped || (!text.trim() && !files.length)) return false;
+  if (!st.workspace()) {
+    if (mobile) st.screen.set("files");
+    else st.workspaceOpen.set(true);
+    return false;
+  }
   if (st.dialog() && !current) { pushNote("请先完成当前确认"); return false; }
   if (!files.length && handleMemoryCommand(text)) return true;
   const card = activeCard();

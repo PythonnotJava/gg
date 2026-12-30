@@ -17,7 +17,7 @@ import { Store, Workspace } from "gg-native";
 import { mobile } from "./platform";
 import { openMemory } from "./memory";
 import { clearResume } from "./harness";
-import { st, pushHistory, type HistoryLine } from "./store";
+import { st, writtenPage, type HistoryLine } from "./store";
 import { clearContext, exportContext, importContext } from "./context";
 import { discoverResources, releaseAll } from "./resources";
 
@@ -33,32 +33,24 @@ export interface SessionSnapshot {
 
 /** 应用启动时调用一次 */
 export async function initWorkspace() {
+  if (mobile) {
+    // 始终使用本应用的私有目录，覆盖安装后继续原来的会话。
+    await openWorkspace(await Workspace.mobile(process.dataDir ?? ""), true);
+    return;
+  }
   try {
     const raw = await Store.recent(process.dataDir ?? "");
     st.recentWorkspaces.set(JSON.parse(raw || "[]") as string[]);
   } catch {
     st.recentWorkspaces.set([]);
   }
-
   const saved = await Storage.getItem("ggagent.workspace");
-  let path = mobile ? await Workspace.mobile(process.dataDir ?? "") : saved ?? "";
-  if (!path) {
-    try {
-      path = await Workspace.cwd();
-    } catch {
-      path = "";
-    }
-  }
-  if (!path) return;
+  if (!saved) { st.workspaceOpen.set(true); return; }
   try {
-    await openWorkspace(path, true);
+    await openWorkspace(saved, true);
   } catch (error) {
-    if (mobile || !saved || st.workspace()) throw error;
-    const fallback = await Workspace.cwd();
-    if (!fallback || fallback === path) throw error;
-    await openWorkspace(fallback, true);
-    st.mode.set("manual");
-    pushHistory({ kind: "sys", text: "之前的目录不可用，已切回 " + fallback });
+    st.workspaceOpen.set(true);
+    throw error;
   }
 }
 
@@ -98,12 +90,14 @@ async function switchWorkspace(path: string, skipSave: boolean) {
   st.mode.set("manual"); st.askPolicy.set("auto");
   st.workspace.set(target);
   await openMemory(target);
-  await Storage.setItem("ggagent.workspace", target);
-  try {
-    const list = await Store.remember(process.dataDir ?? "", target);
-    st.recentWorkspaces.set(JSON.parse(list || "[]") as string[]);
-  } catch {
-    /* 最近列表失败不影响切换 */
+  if (!mobile) {
+    try {
+      await Storage.setItem("ggagent.workspace", target);
+      const list = await Store.remember(process.dataDir ?? "", target);
+      st.recentWorkspaces.set(JSON.parse(list || "[]") as string[]);
+    } catch {
+      /* 最近列表失败不影响切换 */
+    }
   }
 
   /* 发现这一层：读索引或扫目录（指纹没变就不重扫） */
@@ -141,6 +135,14 @@ function snapshot(): SessionSnapshot {
 function applySnapshot(data: SessionSnapshot) {
   st.history.set(Array.isArray(data.history) ? data.history : []);
   importContext(data.context);
+  if (mobile) {
+    const latest = st.history().slice().reverse();
+    const end = latest.findIndex(line => line.kind === "user");
+    const paths = new Set(latest.slice(0, end < 0 ? latest.length : end).map(writtenPage).filter(Boolean));
+    st.deliverables.set([...paths].map(path => ({
+      name: path.split(/[\\/]/).pop() || path, path: st.workspace() + "/" + path,
+    })));
+  }
   const last = [...st.history()].reverse().find(h => h.kind === "pet");
   showReply(last?.detail || last?.text || "");
   if (data.mode === "manual" || data.mode === "auto") st.mode.set(data.mode);

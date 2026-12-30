@@ -26,6 +26,7 @@ export function AgentDialog() {
 function Body() {
   const spec = st.dialog();
   if (!spec) return <View />;
+  const longConfirm = spec.kind === "confirm" && spec.question.length > 220;
   return (
     <View
       onLayout={e => st.dialogHeight.set(e.bounds.size.height)}
@@ -52,7 +53,19 @@ function Body() {
         <View style={{ flexDirection: "row" }}>
           <View style={{ width: 3, backgroundColor: ACCENT }} />
           <If when={spec.kind === "form"}><FormPanel spec={spec as FormDialog}/></If>
-          <If when={spec.kind !== "form"}>
+          <If when={longConfirm}>
+            <View style={{flex:1,padding:14,gap:10}}>
+              <Headline text="确认操作" />
+              <Scroll scrollbar style={{height:Math.max(84, Math.min(340, st.stageSize().height - 200)),
+                borderWidth:1,borderColor:palette().border,borderRadius:10,backgroundColor:palette().panel}}>
+                <View selectable style={{padding:10}}>
+                  <Text style={{fontSize:12,lineHeight:19,color:palette().text}}>{spec.question}</Text>
+                </View>
+              </Scroll>
+              <Confirm yes={(spec as { yes:string }).yes} no={(spec as { no:string }).no} />
+            </View>
+          </If>
+          <If when={spec.kind !== "form" && !longConfirm}>
           <Scroll scrollbar style={{ flex: 1, maxHeight: Math.max(100, st.stageSize().height - 72) }}>
           <View style={{ padding: 14, gap: 10 }}>
             <Headline text={spec.question} />

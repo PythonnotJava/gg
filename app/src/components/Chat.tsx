@@ -17,7 +17,9 @@ import { Menu } from "nsh/desktop";
 import { BUILTIN_INSTRUCTIONS } from "../pet";
 import logo from "../../assets/logo@2x.png";
 import { ACCENT, AUTO, BAR_HEIGHT, OK, palette, stageStyle } from "../theme";
-import { st, pushNote, activeCard } from "../store";
+import { st, pushNote, activeCard, writtenPage } from "../store";
+import { isPage, openOutput, SitePreview } from "./SitePreview";
+import { showFiles, WorkspacePanel } from "./WorkspacePanel";
 import * as engine from "../engine";
 import { bindLive2d, live2dMove, live2dPad, live2dSpeaking, live2dUrl } from "../live2d";
 import { mobile } from "../platform";
@@ -109,6 +111,8 @@ export function Chat() {
       {/* 浮层放在对话条上方（舞台之外）：既能点，又不用收起角色 */}
       <DetailPanel />
       <HistoryPanel />
+      <If when={st.screen() === "files" || st.screen() === "filePreview"}><WorkspacePanel /></If>
+      <If when={st.screen() === "preview" || st.screen() === "filePreview"}><SitePreview /></If>
     </View>
   );
 }
@@ -238,8 +242,9 @@ function WorkspaceDialog() {
             boxShadow: [{ x: 0, y: 16, blur: 36, color: "rgba(0,0,0,0.32)" }],
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text style={{ flex: 1, fontSize: 14, color: palette().text }}>工作目录</Text>
+            <If when={!!st.workspace()}><MiniButton label="浏览文件" onPress={showFiles} /></If>
             <MiniButton label="关闭" onPress={() => st.workspaceOpen.set(false)} />
           </View>
           <Text style={{ fontSize: 11.5, color: palette().faint }}>
@@ -514,8 +519,8 @@ function Stage() {
           right: 16,
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
-          paddingHorizontal: 10,
+          gap: mobile ? 5 : 8,
+          paddingHorizontal: mobile ? 6 : 10,
           paddingVertical: 4,
           borderRadius: 999,
           backgroundColor: palette().chip,
@@ -568,6 +573,7 @@ function Stage() {
           active={st.screen() === "logs"}
           onPress={() => st.screen.set(st.screen() === "logs" ? "chat" : "logs")}
         /></If>
+        <If when={mobile}><MiniButton label="目录" onPress={showFiles} /></If>
         <MiniButton label="记忆" active={st.screen() === "memory" || recalled().length > 0}
           onPress={() => openMemoryPanel()} />
         <MiniButton
@@ -932,7 +938,7 @@ function HistoryPanel() {
           </View>
           <View style={{ flex: 1 }} />
           <If when={!st.busy()}><MiniButton label="清空" onPress={() => {
-            st.history.set([]); clearContext(); clearResume(); recalled.set([]);
+            st.history.set([]); st.deliverables.set([]); clearContext(); clearResume(); recalled.set([]);
             st.detail.set(null); st.detailLast.set(null);
             st.echo.set(""); st.sayText.set(""); st.sayFull.set(""); void saveSession();
           }} /></If>
@@ -966,6 +972,9 @@ function HistoryPanel() {
                   </Text>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 13, lineHeight: 21, color: palette().text }}>{line().text}</Text>
+                    <If when={mobile && !!writtenPage(line())}>
+                      <MiniButton label="预览网页" active onPress={() => void openOutput(writtenPage(line()))} />
+                    </If>
                     <If when={!!line().detail}>
                       <Text style={{ fontSize: 11, lineHeight: 18, color: palette().faint, marginTop: 2 }}>
                         {line().detail ?? ""}
@@ -1094,6 +1103,11 @@ function DialogueBar(props: { draft: TextSignal; submit: () => void }) {
           label={st.attachments().length ? `附件 · ${st.attachments().length}` : "附件"}
           active={st.attachOpen()}
           onPress={() => {
+            if (!st.workspace()) {
+              if (mobile) showFiles();
+              else st.workspaceOpen.set(true);
+              return;
+            }
             st.attachOpen.set(!st.attachOpen());
           }}
         />
@@ -1146,10 +1160,8 @@ function DialogueBar(props: { draft: TextSignal; submit: () => void }) {
               <MiniButton label={file().name + "  ×"} onPress={() => st.attachments.update(list => list.filter(a => a.id !== file().id))} />
             )}</Each>
             <Each of={st.deliverables()}>{(file) => (
-              <If when={!mobile} else={<MiniButton label={file().name} onPress={() => {
-                void Files.readSlice(st.workspace(), file().path.slice(st.workspace().length+1), 0, 400).then(raw =>
-                  st.detail.set({ title: file().name, body: JSON.parse(raw).lines.join("\n") }));
-              }} />}>
+              <If when={!mobile} else={<MiniButton label={(isPage(file().name) ? "预览 · " : "") + file().name}
+                active={isPage(file().name)} onPress={() => void openOutput(file().path)} />}>
                 <DeliverableChip name={file().name} path={file().path} />
               </If>
             )}</Each>

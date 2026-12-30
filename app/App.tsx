@@ -24,7 +24,7 @@ async function restore() {
     if (bg?.kind === "image" && bg.url) st.bg.set(bg);
   } catch { pushNote("本地设置读取失败", { level: "warn" }); }
   try { await initWorkspace(); }
-  catch (e) { pushNote("工作目录不可用，请重新选择", { level: "warn", detail: String(e) }); }
+  catch (e) { pushNote(mobile ? "手机工作目录不可用，请点「目录」重试" : "工作目录不可用，请重新选择", { level: "warn", detail: String(e) }); }
   // 首次安装时，工作区初始化会创建数据目录，必须先于立绘服务。
   await initPet();
   await clearVoiceCache();
