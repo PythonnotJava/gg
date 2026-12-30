@@ -1,8 +1,9 @@
 import { Llm } from "gg-native";
 import type { ModelCard } from "./store";
+import { acceptsImages, type VisionImage } from "./vision";
 
 export type Call = { id: string; type: "function"; function: { name: string; arguments: string } };
-export type Message = { role: string; content: string; tool_calls?: Call[]; tool_call_id?: string; reasoning_content?: string };
+export type Message = { role: string; content: string; images?: VisionImage[]; tool_calls?: Call[]; tool_call_id?: string; reasoning_content?: string };
 export type Reply = { text: string; calls: Call[]; truncated: boolean; reasoning?: string };
 export interface Control {
   check: () => void;
@@ -37,11 +38,28 @@ function anthropic(messages: Message[]) {
   return body;
 }
 
+// 直到发起请求才把图片放入协议对应的 content 块。纯文本和工具消息沿用原格式。
+export function serializeMessages(card: ModelCard, messages: Message[]) {
+  const claude = card.protocol === "anthropic";
+  const body = claude ? anthropic(messages) : messages;
+  return JSON.stringify(body.map((message) => {
+    const { images, ...rest } = message as Message;
+    if (!images?.length) return rest;
+    if (rest.role !== "user" || !acceptsImages(card)) throw new Error("这张模型卡未开启图片支持。");
+    return { ...rest, content: [
+      { type: "text", text: rest.content },
+      ...images.map(({mime, data}) => claude
+        ? { type: "image", source: { type: "base64", media_type: mime, data } }
+        : { type: "image_url", image_url: { url: "data:" + mime + ";base64," + data } }),
+    ] };
+  }));
+}
+
 async function request(card: ModelCard, messages: Message[], tools: string, max: number, c: Control): Promise<Reply> {
   checkpoint(c);
   if (card.protocol === "anthropic") {
     const pending = Llm.chat(card.baseUrl, card.apiKey, card.protocol, card.modelId,
-      JSON.stringify(anthropic(messages)), tools, max);
+      serializeMessages(card, messages), tools, max);
     let timer: ReturnType<typeof setInterval> | undefined;
     const cancel = new Promise<never>((_, reject) => {
       timer = setInterval(() => {
@@ -60,7 +78,7 @@ async function request(card: ModelCard, messages: Message[], tools: string, max:
       truncated: result.stop_reason === "max_tokens",
     };
   }
-  const id = await Llm.chatStream(card.baseUrl, card.apiKey, card.protocol, card.modelId, JSON.stringify(messages), tools, max);
+  const id = await Llm.chatStream(card.baseUrl, card.apiKey, card.protocol, card.modelId, serializeMessages(card, messages), tools, max);
   try {
     let until = Date.now() + 180000, received = 0, displayed = 0;
     let phase = "";

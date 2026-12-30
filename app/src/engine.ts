@@ -1,4 +1,4 @@
-import { st, activeCard, pushHistory, pushNote, type Mode, type Attachment } from "./store";
+import { st, activeCard, pushHistory, pushNote, type Mode, type Attachment, type ModelCard } from "./store";
 import { shouldSpeak } from "./pet";
 import { speak, stopSpeaking } from "./tts";
 import { settleResources } from "./resources";
@@ -11,9 +11,10 @@ import { sleep, Stopped } from "./transport";
 import { ask, interactive, parseDialog, resolveDialog } from "./dialogs";
 import { TYPE_MS } from "./theme";
 import { condense, previewLine, showReply } from "./dialogue";
+import { acceptsImages, checkImages, makeTurn, type Turn } from "./vision";
 export { condense } from "./dialogue";
 
-type Job = { stopped: boolean; inbox: string[] };
+type Job = { stopped: boolean; inbox: Turn[]; card: ModelCard };
 let current: Job | undefined;
 function emotion(name: string) {
   live2dDeferred({ cmd: "emotion", name });
@@ -49,8 +50,11 @@ function take(job: Job) {
   st.queued.set(0);
   return job.inbox.splice(0);
 }
-async function run(text: string, askAboutFiles = false) {
-  const job: Job = { stopped: false, inbox: [] };
+function merge(turns: Turn[]): Turn {
+  return { text: turns.map(t => t.text).join("\n"), images: turns.flatMap(t => t.images) };
+}
+async function run(turn: Turn, card: ModelCard, askAboutFiles = false) {
+  const job: Job = { stopped: false, inbox: [], card };
   current = job;
   st.busy.set(true);
   const check = () => { if (job.stopped || current !== job) throw new Stopped(); };
@@ -60,7 +64,7 @@ async function run(text: string, askAboutFiles = false) {
         options: ["提炼重点", "查找问题", "先看文件概况"] }), false);
       check();
       if (!task && !job.inbox.length) { st.sayText.set("已取消处理附件。"); return; }
-      if (task) text = task + "\n" + text;
+      if (task) turn.text = task + "\n" + turn.text;
     }
     do {
       st.round.set(0);
@@ -72,7 +76,7 @@ async function run(text: string, askAboutFiles = false) {
       st.preview.set("");
       st.thinking.set(true);
       emotion("curious");
-      const answer = await runAgent(text, {
+      const answer = await runAgent(turn, card, {
         check, changed: () => job.inbox.length > 0, take: () => take(job),
         phase: label => st.phase.set(label),
         preview: raw => {
@@ -91,8 +95,8 @@ async function run(text: string, askAboutFiles = false) {
       emotion("neutral");
       await say(answer, job);
       check();
-      text = take(job).join("\n");
-    } while (text);
+      turn = merge(take(job));
+    } while (turn.text);
   } catch (e) {
     if (!(e instanceof Stopped)) {
       emotion("confused");
@@ -114,7 +118,7 @@ async function run(text: string, askAboutFiles = false) {
     st.busy.set(false);
     settleResources();
     void saveSession();
-    if (!job.stopped && job.inbox.length) void run(take(job).join("\n"));
+    if (!job.stopped && job.inbox.length) void run(merge(take(job)), card);
   }
 }
 
@@ -133,21 +137,32 @@ export function send(text: string, files: Pick<Attachment,"name"|"path"|"size">[
   if (!st.ready() || current?.stopped || (!text.trim() && !files.length)) return false;
   if (st.dialog() && !current) { pushNote("请先完成当前确认"); return false; }
   if (!files.length && handleMemoryCommand(text)) return true;
-  if (!activeCard()) {
+  const card = activeCard();
+  if (!card) {
     st.screen.set("models");
+    return false;
+  }
+  const turn = makeTurn(text.trim() || "请查看附件并简要说明内容", files);
+  if (turn.images.length && !acceptsImages(card)) {
+    st.detail.set(null);
+    st.historyOpen.set(false);
+    st.screen.set("imageSupport");
+    return false;
+  }
+  const problem = checkImages(card, files);
+  if (problem || (turn.images.length && current && current.card !== card)) {
+    st.detail.set({ title:"图片尚未发送", body:problem || "模型卡已更改，请等当前任务结束后再发图片。" });
     return false;
   }
   stopSpeaking();
   learnFromUser(text.trim());
-  const body = text.trim() || "请查看附件";
-  const prompt = body + (files.length ? "\n附件（用 file_info 和 read_lines 检查）：\n" +
-    files.map(f => JSON.stringify({ name: f.name, path: f.path, bytes: f.size })).join("\n") : "");
+  const body = text.trim() || (turn.images.length ? "请查看图片" : "请查看附件");
   st.echo.set(body);
   pushHistory({ kind: current ? "insert" : "user", text: body + (files.length ? " · " + files.map(f => f.name).join("、") : "") });
-  if (!current) void run(prompt, !text.trim() && files.length > 0);
+  if (!current) void run(turn, card, !text.trim() && files.length > 0 && !turn.images.length);
   else {
     st.preview.set("");
-    current.inbox.push(prompt);
+    current.inbox.push(turn);
     st.queued.set(current.inbox.length);
     if (st.dialog()) resolveDialog(null, false, true);
   }

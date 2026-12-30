@@ -25,6 +25,7 @@ import { clearContext } from "../context";
 import { clearResume } from "../harness";
 import { saveSession } from "../workspace";
 import { savePickedFile } from "../attachments";
+import { acceptsImages, imageHint, isPicture } from "../vision";
 import { WebLink } from "./WebLink";
 import { answerLinks } from "../forms";
 import { Waiting } from "./Waiting";
@@ -71,7 +72,10 @@ export function Chat() {
     const text = draft();
     const files = st.attachments();
     if (!text.trim() && !files.length) return;
-    if (!engine.send(text, files)) return;
+    if (!engine.send(text, files)) {
+      if (mobile && st.screen() === "imageSupport") Keyboard.dismiss();
+      return;
+    }
     draft.set("");
     st.attachments.set([]);
     st.attachOpen.set(false);
@@ -100,7 +104,7 @@ export function Chat() {
       <If when={st.screen() === "settings" && !mobile}><Settings /></If>
       <If when={st.screen() === "settings" && mobile}><MobileSettings /></If>
       <If when={st.screen() === "logs"}><LogsPanel /></If>
-      <If when={st.screen() === "models"}><ModelsPanel /></If>
+      <If when={st.screen() === "models" || st.screen() === "imageSupport"}><ModelsPanel /></If>
       <If when={st.screen() === "memory"}><MemoryPanel /></If>
       {/* 浮层放在对话条上方（舞台之外）：既能点，又不用收起角色 */}
       <DetailPanel />
@@ -382,7 +386,7 @@ function AttachDialog() {
             <MiniButton label="关闭" onPress={() => st.attachOpen.set(false)} />
           </View>
           <Text style={{ fontSize: 11.5, color: palette().faint }}>
-            选中的文件会复制到当前工作目录的 .agent/.attachments/ 下，随下一条消息一起发出。
+            {"附件会复制到当前工作区。" + imageHint(activeCard())}
           </Text>
           <View
             onPress={() => void add()}
@@ -1132,6 +1136,12 @@ function DialogueBar(props: { draft: TextSignal; submit: () => void }) {
       <If when={st.attachments().length > 0 || st.deliverables().length > 0}>
         <Scroll horizontal style={{ height: 28 }}>
           <View style={{ flexDirection: "row", gap: 6 }}>
+            <If when={!!activeCard() && !acceptsImages(activeCard()) && st.attachments().some(f => isPicture(f.name))}>
+              <MiniButton label="设置看图" active onPress={() => {
+                if (mobile) Keyboard.dismiss();
+                st.screen.set("imageSupport");
+              }} />
+            </If>
             <Each of={st.attachments()}>{(file) => (
               <MiniButton label={file().name + "  ×"} onPress={() => st.attachments.update(list => list.filter(a => a.id !== file().id))} />
             )}</Each>

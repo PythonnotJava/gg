@@ -575,7 +575,63 @@ impl Files {
         .to_string())
     }
 
-/// 给 Agent"看一眼"文件：文本类返回前若干字符，二进制返回元信息与文件头。
+    /// 只处理用户通过附件入口复制的图片。原文件留在本机，重新编码以去除 EXIF 等元数据。
+    pub async fn vision_image(workspace: String, path: String) -> Result<String, String> {
+        use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+        let name = path.strip_prefix(".agent/.attachments/")
+            .filter(|s| !s.is_empty() && !s.contains(['/', '\\']))
+            .ok_or("请重新选择图片附件")?;
+        let file = within(&workspace, &format!(".agent/.attachments/{name}"))?;
+        let meta = file.metadata().map_err(|_| "图片已不存在，请重新选择")?;
+        if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+            return Err("图片不能超过 32 MB".into());
+        }
+        let mut reader = ImageReader::open(file).and_then(|r| r.with_guessed_format())
+            .map_err(|_| "无法读取图片")?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(16384);
+        limits.max_image_height = Some(16384);
+        limits.max_alloc = Some(150 * 1024 * 1024);
+        reader.limits(limits);
+        let mut decoder = reader.into_decoder().map_err(|_| "图片损坏或格式不支持，请换成 PNG 或 JPEG")?;
+        let (w, h) = decoder.dimensions();
+        if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 32_000_000 || decoder.total_bytes() > 128 * 1024 * 1024 {
+            return Err("图片分辨率过大，请先缩小或裁剪".into());
+        }
+        let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut img = DynamicImage::from_decoder(decoder).map_err(|_| "图片解码失败，请换成 PNG 或 JPEG")?;
+        img.apply_orientation(orientation);
+        if img.width().max(img.height()) > 2048 {
+            img = img.thumbnail(2048, 2048);
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        // 小图优先保留文字、透明度和线条，大图限制上传体积。
+        if img.width() * img.height() <= 1_500_000 {
+            img.write_to(&mut bytes, ImageFormat::Png).map_err(|_| "图片转码失败")?;
+        }
+        let mime = if bytes.get_ref().is_empty() || bytes.get_ref().len() > 1_500_000 {
+            let mut rgb = img.to_rgb8();
+            if img.color().has_alpha() {
+                for (pixel, alpha) in rgb.pixels_mut().zip(img.to_rgba8().pixels().map(|p| u16::from(p[3]))) {
+                    for c in &mut pixel.0 {
+                        *c = (255 - ((255 - u16::from(*c)) * alpha / 255)) as u8;
+                    }
+                }
+            }
+            bytes = std::io::Cursor::new(Vec::new());
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90)
+                .encode_image(&rgb).map_err(|_| "图片压缩失败")?;
+            "image/jpeg"
+        } else {
+            "image/png"
+        };
+        Ok(serde_json::json!({
+            "mime": mime, "width": img.width(), "height": img.height(),
+            "data": B64.encode(bytes.into_inner())
+        }).to_string())
+    }
+
+    /// 给 Agent"看一眼"文件：文本类返回前若干字符，二进制返回元信息与文件头。
     pub async fn preview(workspace: String, path: String, max_chars: u32) -> Result<String, String> {
         let full = readable(&workspace, &path)?;
         if !full.is_file() {

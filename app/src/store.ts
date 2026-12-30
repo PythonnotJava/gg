@@ -10,7 +10,7 @@ import { DEFAULT_PET, type PetSettings } from "./pet";
 export type Mode = "manual" | "auto";
 
 /** 顶栏入口及主界面 */
-export type Screen = "chat" | "logs" | "models" | "settings" | "memory";
+export type Screen = "chat" | "logs" | "models" | "imageSupport" | "settings" | "memory";
 
 /** 外观：默认跟随系统，可强制深/浅 */
 export type ThemeMode = "system" | "dark" | "light";
@@ -37,6 +37,8 @@ export interface ModelCard {
   contextWindow: number;
   /** 最大输出 token，默认 128,000 */
   maxOutputTokens: number;
+  /** 仅显式启用的对话卡可接收图片。旧卡默认关闭。 */
+  supportsImages?: boolean;
   isDefault?: boolean;
   sortIndex: number;
   /** chat = 对话用；embedding = 给记忆做向量化 */

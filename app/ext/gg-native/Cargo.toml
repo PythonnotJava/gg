@@ -13,5 +13,5 @@ ureq = { version = "2", features = ["tls"] }
 serde_json = "1"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 base64 = "0.22"
-# 头像压缩到 100×100：只要 jpeg/png 的解码与编码
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# 头像和对话图片，动图取首帧。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }

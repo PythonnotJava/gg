@@ -1,7 +1,8 @@
 import { Keyboard, Picker, Scroll, signal, Text, View, type PickedFile } from "nsh";
 import { Input } from "nsh/base";
 import { StepSlider } from "./StepSlider";
-import { st } from "../store";
+import { st, activeCard } from "../store";
+import { checkImages, imageHint } from "../vision";
 import { ACCENT, palette } from "../theme";
 import { mobile } from "../platform";
 import { resolveDialog } from "../dialogs";
@@ -158,6 +159,7 @@ function FileRow(props:InputProps & {busy:(on:boolean)=>void;current:()=>boolean
       <Button label={files().length && !f.multiple?"重新选择":"选择文件"} onPress={()=>void pick()}/>
       <Text style={{flex:1,fontSize:11,color:palette().dim}}>{f.multiple?"最多 5 个，提交时复制到工作区":"提交时复制到工作区"}</Text>
     </View>
+    <Text style={{fontSize:11,color:palette().dim}}>{imageHint(activeCard())}</Text>
     <Each of={files()}>{(item,i)=>
       <View style={{flexDirection:"row",gap:6,alignItems:"center"}}>
         <Text style={{flex:1,color:palette().text,fontSize:12}}>{item().name+" · "+(item().size<1024 ? item().size+" B" : Math.ceil(item().size/1024)+" KB")}</Text>
@@ -266,18 +268,19 @@ export function FormPanel(props:{spec:FormDialog}) {
     if(mobile) Keyboard.dismiss();
     if(delegate && spec.allowDelegate) { resolveDialog(JSON.stringify({action:"delegate",answers:[]}));return; }
     submitted.set(true);
-    const problem=formError(spec,draft());
+    const picked=spec.fields.filter(f=>f.type==="file").flatMap(f=>(draft()[f.id] || []) as PickedFile[]);
+    const problem=formError(spec,draft()) || checkImages(activeCard(),picked);
     if(problem) {error.set(problem);return;}
     saving.set(true);
     try {
+      const files: SavedFile[] = [];
       const answer=await formAnswer(spec,draft(),async file=>{
-        const existing=cached.get(file);
-        if(existing)return existing;
-        const saved=await savePickedFile(file,workspace,present);
+        const saved=cached.get(file) ?? await savePickedFile(file,workspace,present);
         cached.set(file,saved);
+        files.push(saved);
         return saved;
       });
-      if(present())resolveDialog(answer);
+      if(present())resolveDialog(answer,false,false,files);
     } catch(e) {error.set(e instanceof Error?e.message:"提交失败，请重试");}
     finally {saving.set(false);}
   };

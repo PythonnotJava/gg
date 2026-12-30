@@ -1,6 +1,7 @@
 import { formSummary, parseForm } from "./forms";
 import { st, pushHistory, type AgentDialog } from "./store";
 import { record } from "./context";
+import type { SavedFile } from "./attachments";
 
 type Args = Record<string, unknown>;
 const str = (v: unknown) => typeof v === "string" ? v.trim() : "";
@@ -88,11 +89,11 @@ export function writtenChoice(text: string): AgentDialog | null {
   return parseDialog({ question: lines.slice(0, index + 1).join(" "), options });
 }
 
-let pending: { resolve: (value: string | null) => void; remember: boolean } | undefined;
+let pending: { resolve: (value: string | null) => void; remember: boolean; files?: SavedFile[] } | undefined;
 let permission = false;
 let clock: ReturnType<typeof setInterval> | undefined;
 
-export function ask(spec: AgentDialog, remember = true): Promise<string | null> {
+export function ask(spec: AgentDialog, remember = true, files?: SavedFile[]): Promise<string | null> {
   if (pending) throw new Error("请先完成当前选择");
   st.screen.set("chat");
   st.detail.set(null);
@@ -103,7 +104,7 @@ export function ask(spec: AgentDialog, remember = true): Promise<string | null> 
   // 只有明确推荐的偏好项可倒计时。确认、执行授权、自由输入和手动模式一直等用户。
   const fallback = (spec.kind === "choice" || spec.kind === "cards") && spec.defaultId;
   return new Promise(resolve => {
-    pending = { resolve, remember };
+    pending = { resolve, remember, files };
     if (st.mode() !== "auto" || st.askPolicy() !== "auto" || !fallback) return;
     st.dialogLeft.set(12);
     clock = setInterval(() => {
@@ -120,13 +121,14 @@ function clearClock() {
   st.dialogLeft.set(0);
 }
 
-export function resolveDialog(value: string | null, auto = false, silent = false) {
+export function resolveDialog(value: string | null, auto = false, silent = false, files?: SavedFile[]) {
   const spec = st.dialog();
   if (!pending || !spec) return;
   if (value !== null && spec.kind === "chips") {
     const picked = spec.options.filter(o => value.split(",").includes(o.id));
     if (!picked.length || (spec.count && picked.length !== spec.count)) return;
   }
+  if (value !== null && spec.kind === "form" && files) pending.files?.push(...files);
   const { resolve, remember } = pending;
   pending = undefined;
   clearClock();

@@ -8,12 +8,12 @@
  * 另外把「上下文压缩」放在这一页：档位、实时用量、立刻压缩、看摘要 —— 压缩是这一页的可见证据。
  */
 import { Image, Picker, Scroll, Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
+import { Checkbox, Input } from "nsh/base";
 import { LocalAssets, Models } from "gg-native";
 import { embed } from "../memory";
 import { LIVE2D_PORT } from "../live2d";
 import { ACCENT, palette } from "../theme";
-import { st, type CompactionFidelity, type ModelCard } from "../store";
+import { activeCard, st, type CompactionFidelity, type ModelCard } from "../store";
 import { describeContext, prepare, currentSummary } from "../context";
 import { mobile } from "../platform";
 import { MiniButton } from "./Chat";
@@ -36,6 +36,7 @@ function blankCard(): ModelCard {
     modelId: "",
     contextWindow: 32768,
     maxOutputTokens: 4096,
+    supportsImages: false,
     isDefault: !st.cards().some(c => c.kind !== "embedding"),
     sortIndex: st.cards().length,
     kind: "chat",
@@ -43,7 +44,8 @@ function blankCard(): ModelCard {
 }
 
 export function ModelsPanel() {
-  const editing = signal<ModelCard | null>(null);
+  const fromPicture = st.screen() === "imageSupport" ? activeCard() : null;
+  const editing = signal<ModelCard | null>(fromPicture ? { ...fromPicture } : null);
   const modelList = signal<string[]>([]);
   const modelQuery = signal("");
   const busy = signal(false);
@@ -62,7 +64,7 @@ export function ModelsPanel() {
     if (draft.kind === "embedding" && draft.protocol === "anthropic") {
       message.set("嵌入模型需使用 OpenAI 兼容接口"); return;
     }
-    if (draft.kind === "embedding") draft.isDefault = false;
+    if (draft.kind === "embedding") { draft.isDefault = false; draft.supportsImages = false; }
     if (draft.kind !== "embedding" && (draft.contextWindow < 4096 || draft.maxOutputTokens < 256)) {
       message.set("窗口至少 4096，最大输出至少 256"); return;
     }
@@ -73,6 +75,7 @@ export function ModelsPanel() {
         ? list.map((c) => (c.id === draft.id ? draft : c))
         : [...list, { ...draft, id: `mc_${Date.now().toString(36)}`, sortIndex: list.length }],
     );
+    if (fromPicture && draft.id === fromPicture.id) st.screen.set("chat");
     if (!exists && (draft.kind ?? "chat") === "chat") {
       st.sayText.set("模型卡已保存。今天想做什么？");
       st.screen.set("chat");
@@ -182,6 +185,11 @@ export function ModelsPanel() {
         </If>
 
         <Scroll style={{ flex: 1 }}>
+        <If when={!!fromPicture && editing()?.id === fromPicture?.id}>
+          <Text style={{color:palette().text, fontSize:13, lineHeight:20, paddingHorizontal:18, paddingTop:12}}>
+            图片还没发送。勾选「支持图片」并保存，再回到聊天确认发送。
+          </Text>
+        </If>
         <If when={editing() !== null}>
           <Editor
             draft={editing}
@@ -194,6 +202,7 @@ export function ModelsPanel() {
             onFetch={fetchModels}
             onSave={save}
             onCancel={() => {
+              if (fromPicture) st.screen.set("chat");
               editing.set(null);
               modelList.set([]);
             }}
@@ -216,7 +225,7 @@ export function ModelsPanel() {
                   }
                   onTest={() => void runTest(card())}
                   onEdit={() => {
-                    editing.set(card());
+                    editing.set({ ...card() });
                     modelList.set([]);
                     modelQuery.set("");
                     message.set("");
@@ -332,6 +341,7 @@ function Card(props: {
           </If>
           <Badge text={c().provider?.trim() || "未知供应商"} />
           <Badge text={c().protocol} />
+          <If when={c().kind !== "embedding" && c().supportsImages === true}><Badge text="支持图片" accent /></If>
           <If when={(c().kind ?? "chat") === "embedding"}>
             <Badge text="embedding" accent />
           </If>
@@ -570,6 +580,20 @@ function Editor(props: {
         </Text>
       </View>
 
+      <If when={live().kind !== "embedding"}>
+        <Checkbox checked={live().supportsImages === true} accessibilityLabel="支持图片"
+          onChange={({checked}) => set({supportsImages:checked})}
+          style={{flexDirection:"row", alignItems:"center", gap:10, minHeight:40}}
+          indicatorStyle={{width:20, height:20, alignItems:"center", justifyContent:"center", borderWidth:1,
+            borderRadius:5, borderColor:live().supportsImages ? ACCENT : palette().faint,
+            backgroundColor:live().supportsImages ? ACCENT : palette().input}}
+          indicator={<Text style={{fontSize:14,fontWeight:"700",color:"#fff"}}>{live().supportsImages ? "✓" : ""}</Text>}>
+          <View style={{flex:1,gap:2}}>
+            <Text style={{color:palette().text,fontSize:13}}>支持图片</Text>
+            <Text style={{color:palette().dim,fontSize:11.5}}>开启后，所选图片会随消息发送给此模型。</Text>
+          </View>
+        </Checkbox>
+      </If>
       <If when={live().kind === "embedding"}>
         <Text style={{ color: palette().dim, fontSize: 12, lineHeight: 19 }}>
           保存后到「记忆」中选择这张卡，才会向嵌入服务发送问题和记忆。
